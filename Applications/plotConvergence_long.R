@@ -8,11 +8,15 @@ library("coda")
 # Clear workspace
 rm(list=ls())
 
+source("burnin_utils.R")   # must come AFTER rm(list=ls()), or it wipes the functions
+
 burnin = 0.2
 totOffset = 0.35
 # Set the directory to the directory of the file
-this.dir <- dirname(parent.frame(2)$ofile)
-setwd(this.dir)
+# works when sourced in RStudio; falls through under Rscript, where the working directory
+# is already Applications/
+this.dir <- tryCatch(dirname(parent.frame(2)$ofile), error = function(e) NULL)
+if (!is.null(this.dir) && is.character(this.dir)) setwd(this.dir)
 
 targeted="#d95f02"
 default="#1b9e77"
@@ -23,26 +27,21 @@ additional_colors = c("Parsimony Only"="#ff7f00", "other1"="#4daf4a", "other2"="
 
 ESS_Target = 100
 
+# ESS via coda::effectiveSize (coda's AR-based spectral estimator). Replaces the
+# hand-rolled initial-positive-sequence estimator used previously, so every figure
+# in the paper uses one definition. NOTE: coda reports higher ESS than Tracer on
+# slowly drifting traces -- on WNV Default's posterior it gives ~237 against Tracer's
+# ~26, and stays near 237 at every burn-in from 0.1 to 0.9.
 effectiveSize <- function(x, max_lag = NULL) {
-  N <- length(x)
-  x_demeaned <- x - mean(x)
-  if (is.null(max_lag)) {
-    max_lag <- min(N - 1, 10000)  # Usually you wouldn't need lags beyond a few thousand
-  }
-  acf_vals <- acf(x_demeaned, lag.max = max_lag, plot = FALSE,
-                  type = "correlation", demean = FALSE)$acf
-  acf_lags <- acf_vals[-1]  # remove the lag 0 element
-
-  # Sum autocorrelations while they remain positive
-  pos_sum <- 0
-  for (r in acf_lags) {
-    if (r <= 0) break
-    pos_sum <- pos_sum + r
-  }
-  ess <- N / (1 + 2 * pos_sum)
-  return(ess)
+  as.numeric(coda::effectiveSize(as.mcmc(as.numeric(x))))
 }
 
+
+# Reading every log and computing its ESS takes minutes and does not change when only
+# the figure layout is being adjusted. The parsed tables are therefore cached; set
+# PLOT_ONLY=1 in the environment to skip straight to the plotting using that cache.
+cache_file <- "cache_plotConvergence_long.rds"
+plot_only  <- nzchar(Sys.getenv("PLOT_ONLY")) && file.exists(cache_file)
 
 # get all log files in out that contain default
 logFiles <- list.files(path = "out_long", pattern = "\\.log", full.names = TRUE)
@@ -57,6 +56,12 @@ time_to_convergence = data.frame()
 logFiles <- logFiles[!grepl("Default", logFiles)]
 # remove sars from the log files
 logFiles <- logFiles[!grepl("sars", logFiles, ignore.case = TRUE)]
+# remove the LogNormal-clock runs (separate experiment, not part of this figure)
+logFiles <- logFiles[!grepl("LogNormal", logFiles)]
+# remove the uniform-edge-selection runs (separate experiment, see plotUniformComparison.R).
+# Their names carry an extra "_Uniform" field, so the str_split below would otherwise read
+# "Uniform" as the sample count and invent a dataset with no Default/Intervals/Targeted runs.
+logFiles <- logFiles[!grepl("Uniform", logFiles)]
 
 
 # get all potential datasets based on the names of the log files
@@ -73,7 +78,7 @@ for (logFile in logFiles) {
 datasets = unique(datasets)
 
 # loop over the files
-for (logFile in logFiles) {
+if (!plot_only) for (logFile in logFiles) {
   print(logFile)
   # remove out/, .log and replace _Default_ with _ a
   tmp <- str_replace(logFile, "out_long/", "")
@@ -134,6 +139,10 @@ for (logFile in logFiles) {
   
   # calculate the ESS value for the posterior, likelihood and prior
   for (header in c("posterior", "likelihood", "prior")) {
+    # initialise so an undefined branch (e.g. low ESS) doesn't leak a stale
+    # value from a previous loop iteration
+    samples_to_converges = NA
+    samples_to_converges.default = NA
     subset_log = log[round(nrow(log)*burnin):nrow(log),]
     subset_log_default = log.default[round(nrow(log.default)*burnin):nrow(log.default),]
 
@@ -148,46 +157,21 @@ for (logFile in logFiles) {
     
     ratio = (ess/samples) / (ess.default/samples.default)
 
-    # make a conservative estimate of the 95% HPD in log[, header] using only
-    # the last 50% of samples
-    limits_upper <- quantile(log.burnincomp[round(nrow(log.burnincomp)/2):nrow(log.burnincomp),header], 0.975)
-    limits_lower <- quantile(log.burnincomp[round(nrow(log.burnincomp)/2):nrow(log.burnincomp),header], 0.025)
-
-    # get the number of the first sample larger than the mean
-    ind = which(log[,header] > limits_lower & log[,header] < limits_upper)
-    ind.default = which(log.default[,header] > limits_lower & log.default[,header] < limits_upper)
-    # find the first ind[i] for which ind[i]+1=ind[i+1]
-    first_sample = NA
-    for (i in seq(1, length(ind)-10)){
-      is_first = T
-      for (j in seq(1, 10)){
-        if (ind[i]+j != ind[i+j]){
-          is_first = F
-          break
-        }
-      }
-      if (is_first){
-        first_sample = ind[i]
-        break
-      }
-    }
-    for (i in seq(1, length(ind.default)-10)){
-      is_first = T
-      for (j in seq(1, 10)){
-        if (ind.default[i]+j != ind.default[i+j]){
-          is_first = F
-          break
-        }
-      }
-      if (is_first){
-        first_sample_default = ind.default[i]
-        break
-      }
-    }
-
-    if (is.na(first_sample_default)){
-      first_sample_default = nrow(log.default)
-    }
+    # Burn-in: the first logged iteration followed by 10 consecutive iterations inside the
+    # 95% HPD of the stationary phase, AND whose next 1000 iterations average within one
+    # standard deviation of the stationary mean. The first condition is local, so it
+    # resolves short burn-ins; the second stops a chain being credited while it is still
+    # drifting through the HPD. See burnin_utils.R.
+    #
+    # The stationary phase is pooled over ALL replicates of the reference method rather
+    # than taken from the second half of one chain, so the target is not itself noisy.
+    ref <- reference_interval(logFile, header, name[[3]])
+    i_first         <- combined_arrival_index(log[, header],         ref)
+    i_first_default <- combined_arrival_index(log.default[, header], ref)
+    first_sample         <- if (is.na(i_first))         NA else i_first
+    # NA means the chain never reached stationarity; the old code substituted the chain
+    # length here, which turns a failure to converge into a finite burn-in
+    first_sample_default <- if (is.na(i_first_default)) NA else i_first_default
 
     dataset_name = paste(name[[1]],name[[2]], "\n",  name[[4]], "samples")
     
@@ -212,7 +196,7 @@ for (logFile in logFiles) {
     if (!low_ESS){
       vals = log[,header]
       k=NA
-      for (j in seq(first_sample, length(vals)-ESS_Target)){
+      for (j in seq(ifelse(is.na(first_sample), 1, first_sample), length(vals)-ESS_Target)){
         # calculate the ESS
         ess_val = effectiveSize(vals[j:length(vals)])
         if (ess_val>ESS_Target){
@@ -260,7 +244,7 @@ for (logFile in logFiles) {
         vals = log.default[,header]
         k=NA
         print("b1")
-        for (j in seq(first_sample_default, length(vals)-ESS_Target)){
+        for (j in seq(ifelse(is.na(first_sample_default), 1, first_sample_default), length(vals)-ESS_Target)){
           # calculate the ESS
           ess_val = effectiveSize(vals[j:length(vals)])
 
@@ -317,7 +301,7 @@ for (logFile in logFiles) {
                                          ess = ess,
                                          plot=T,
                                          time = total_seconds*(1-burnin),
-                                         burnin = log[first_sample, "Sample"]))
+                                         burnin = if (is.na(first_sample)) NA else log[first_sample, "Sample"]))
     data_convergence <- rbind(data_convergence, 
                               data.frame( x = x_val-totOffset,
                                           dataset = dataset_name, 
@@ -329,7 +313,7 @@ for (logFile in logFiles) {
                                          ess = ess.default,
                                          plot=plot,
                                          time = total_seconds.default*(1-burnin),
-                                         burnin = log.default[first_sample_default, "Sample"]))
+                                         burnin = if (is.na(first_sample_default)) NA else log.default[first_sample_default, "Sample"]))
     
     
     posterior <- rbind(posterior, 
@@ -370,6 +354,19 @@ for (logFile in logFiles) {
 }
 
 
+
+if (plot_only) {
+  cached <- readRDS(cache_file)
+  data_convergence   <- cached$data_convergence
+  posterior_combined <- cached$posterior_combined
+  time_to_convergence <- cached$time_to_convergence
+  datasets           <- cached$datasets
+} else {
+  saveRDS(list(data_convergence = data_convergence,
+               posterior_combined = posterior_combined,
+               time_to_convergence = time_to_convergence,
+               datasets = datasets), cache_file)
+}
 
 methods = c("Default",  "Intervals", "Targeted")
 offset = c(-totOffset, 0, totOffset)
@@ -427,7 +424,13 @@ comp_to = c("Intervals", "Targeted", "Targeted")
 off_from = c(-totOffset, 0, -totOffset)
 off_to = c(0, totOffset, totOffset)
 plot = c(T, T, F)
-v_off = c(0.8, 0.8, 1)
+v_off = c(1.15, 1.15, 1)   # how far above the connecting segment each number sits
+
+# Midpoint of a segment on a log axis. The arithmetic mean sits well above the drawn
+# line when the two values differ by an order of magnitude, which is what pushed the
+# numbers into the point clouds; the geometric mean is the visual midpoint, and `lift`
+# then raises the text clear of the line by a constant amount on screen.
+mid_y <- function(a, b, lift = 1) exp(mean(log(c(a, b)))) * lift
 text_addition = c("","","combined:\n")
 
 for (dataset in unique(posterior_combined$dataset)){
@@ -462,7 +465,7 @@ for (dataset in unique(posterior_combined$dataset)){
       
       # calculate the average improvement
       # if (c==3){
-        improvement = rbind(improvement, data.frame(x=x_val +(off_from[c] +off_to[c])/2, y=mean(c(ess_to, ess_from))*v_off[c], 
+        improvement = rbind(improvement, data.frame(x=x_val +(off_from[c] +off_to[c])/2, y=mid_y(ess_to, ess_from, v_off[c]), 
                                                     dataset = dataset, header = header, 
                                                     text_addition = text_addition[c],
                                                     improvement = ess_to/ess_from, burnin = ess_to/ess_from,
@@ -482,6 +485,69 @@ lines$header <- factor(lines$header, levels = c("posterior", "likelihood", "prio
 
 # make an additional dataframe that points to the improvement, but only in the posterior for H3N2 HA
 explanation = improvement[improvement$header == "posterior" & improvement$dataset == "h3n2 HA \n 1000 samples",]
+
+# ---- in-plot explanation of which number is which ---------------------------
+# Previously drawn by hand in Affinity on top of the exported PDF. The three
+# comparisons are told apart by their x offset: Default->Targeted sits at the
+# column centre (its label is pinned to y = 100 by the geom_label below),
+# Default->Intervals at -totOffset/2 and Intervals->Targeted at +totOffset/2.
+# One annotation per comparison, each under a different dataset column of the
+# posterior row so the arrows do not cross.
+ann_kind   <- c(DT = 0, DI = -totOffset/2, IT = totOffset/2)
+ann_col    <- c(DT = 1, DI = 2, IT = 3)           # which dataset column to point at
+ann_label  <- c(DT = "Default to Targeted",
+                DI = "Default to Intervals",
+                IT = "Intervals to Targeted")
+
+# Build the "which number is which" annotation for one of the four panels.
+#   imp     improvement table for that plot (improvement / burnin_improvement / time_improvement)
+#   dt_y    y the Default->Targeted number is pinned to in that plot
+#   ytrans  transform the plot applies to imp$y (identity, or seconds->hours)
+#   tx, ty  position of each text, in data coordinates (ty absolute, not a multiplier)
+#   text_h  the numbers are drawn with vjust = 0, so each occupies [anchor, anchor*text_h].
+#           The arrow aims at whichever edge faces the label, so a label below a number
+#           points at its underside and one above points at its top, rather than at the
+#           anchor regardless of direction, which is what used to make the arrowheads
+#           land under or straight through their numbers.
+#   pull    fraction of the label->number distance the arrowhead stops short by, so it
+#           points at the text instead of striking through it
+# Each label appears once, in the posterior row only.
+make_annot <- function(imp, dt_y, ytrans = function(y) y, tx, ty,
+                       labels = ann_label, text_h = 1.6, pull = 0.24) {
+  sub <- imp[imp$header == "posterior", ]
+  out <- do.call(rbind, lapply(names(ann_kind), function(k) {
+    xt <- ann_col[[k]] + ann_kind[[k]]
+    i  <- which.min(abs(sub$x - xt))
+    if (!length(i)) return(NULL)
+    anchor <- if (k == "DT") dt_y else ytrans(sub$y[i])
+    yt <- if (ty[[k]] > anchor * text_h) anchor * text_h else anchor
+    # interpolate back toward the label; y is on a log axis, so interpolate in log space
+    xend <- xt + (tx[[k]] - xt) * pull
+    yend <- 10^(log10(yt) + (log10(ty[[k]]) - log10(yt)) * pull)
+    data.frame(header = "posterior", xend = xend, yend = yend,
+               x = tx[[k]], y = ty[[k]],
+               label = labels[[k]], stringsAsFactors = FALSE)
+  }))
+  out$header <- factor(out$header, levels = c("posterior", "likelihood", "prior"))
+  out
+}
+
+# layers shared by all four plots
+annot_layers <- function(annot, text_size = 2.5) {
+  list(
+    geom_curve(data = annot, aes(x = x, y = y, xend = xend, yend = yend),
+               curvature = -0.12, linewidth = 0.3, color = "black",
+               inherit.aes = FALSE,
+               arrow = arrow(length = unit(0.045, "inches"), type = "closed")),
+    geom_text(data = annot, aes(x = x, y = y, label = label),
+              size = text_size, fontface = "bold", vjust = 0.5, hjust = 0.5,
+              inherit.aes = FALSE)
+  )
+}
+
+annot <- make_annot(improvement, dt_y = 100,
+                    tx = c(DT = 1.60, DI = 2.10, IT = 3.75),
+                    ty = c(DT = 300,  DI = 1.0,  IT = 1.0))
 # improvement = improvement[-which(improvement$header == "posterior" & improvement$dataset == "h3n2 HA \n 1000 samples"),]
 
 # change the names of the datasets to 
@@ -524,6 +590,7 @@ p = ggplot() +
              label.size = NA,   # Remove label border if desired
              label.padding = unit(0., "lines"),  # Make box as tight as possible
              vjust=0) +
+  annot_layers(annot) +
   coord_cartesian(ylim = c(0.25, 500))+
   theme(panel.grid.minor.x = element_blank())+
   # make the major lines wider and grey
@@ -562,7 +629,7 @@ for (dataset in unique(posterior_combined$dataset)){
       x_val = which(datasets == dataset)
 
       burnin_improvement = rbind(burnin_improvement, 
-                                  data.frame(x=x_val +(off_from[c] +off_to[c])/2, y=mean(c(from, to))*v_off[c], 
+                                  data.frame(x=x_val +(off_from[c] +off_to[c])/2, y=mid_y(min(c(from, to)), max(c(from, to)), v_off[c]), 
                                              dataset = dataset, header = header, 
                                              improvement = exp(mean(avg)),
                                              plot=plot[c],
@@ -609,6 +676,15 @@ p = ggplot(data_convergence[data_convergence$plot,], aes(x=x, y=burnin, fill=met
 
 
 plot(p)
+# All three labels live in the headroom above the data, opened up by the ylim below,
+# so none of them can land on a point or on another number.
+annot_burnin <- make_annot(burnin_improvement, dt_y = 10^4,
+                           tx = c(DT = 1.00, DI = 2.60, IT = 4.20),
+                           ty = c(DT = 1.2e8, DI = 1.2e8, IT = 1.2e8),
+                           labels = c(DT = "Default to Targeted",
+                                      DI = "Default to Intervals",
+                                      IT = "Intervals to Targeted"))
+p <- p + coord_cartesian(ylim = c(5e3, 4e8)) + annot_layers(annot_burnin)
 ggsave("../Figures/burnin_longerruns.pdf", p, width = 8, height = 4)
 
 
@@ -648,7 +724,7 @@ for (dataset in unique(time_to_convergence$dataset)){
       }
       
       time_improvement = rbind(time_improvement, 
-                                 data.frame(x=x_val +(off_from[c] +off_to[c])/2, y=mean(c(from$time, to$time))*v_off[c], 
+                                 data.frame(x=x_val +(off_from[c] +off_to[c])/2, y=mid_y(min(c(from$time, to$time)), max(c(from$time, to$time)), v_off[c]), 
                                             dataset = dataset, header = header, 
                                             improvement = exp(mean(avg)),
                                             uncertain = uncertain,
@@ -685,7 +761,7 @@ p = ggplot() +
              label.size = NA,   # Remove label border if desired
              label.padding = unit(0., "lines"),  # Make box as tight as possible
              vjust=0) +
-  geom_label(data=time_improvement[!time_improvement$plot,], aes(x=x, y=1, label = paste0(signif(improvement, digits=2), uncertain)),size = 2,
+  geom_label(data=time_improvement[!time_improvement$plot,], aes(x=x, y=0.55, label = paste0(signif(improvement, digits=2), uncertain)),size = 2,
              # make bold
              fontface = "bold",
              color = "black",
@@ -702,6 +778,11 @@ p = ggplot() +
 
 plot(p)
 
+annot_time <- make_annot(time_improvement, dt_y = 0.55,
+                         ytrans = function(y) y/60/60,
+                         tx = c(DT = 1.00, DI = 2.60, IT = 4.20),
+                         ty = c(DT = 0.23, DI = 300,  IT = 300))
+p <- p + coord_cartesian(ylim = c(0.11, 600)) + annot_layers(annot_time)
 ggsave("../Figures/time_to_convergence_longerruns.pdf", p, width = 8, height = 4)
 
 
@@ -729,7 +810,7 @@ p = ggplot() +
              label.size = NA,   # Remove label border if desired
              label.padding = unit(0., "lines"),  # Make box as tight as possible
              vjust=0) +
-  geom_label(data=time_improvement[!time_improvement$plot & time_improvement$header=="posterior",], aes(x=x, y=1, label = paste0(signif(improvement, digits=2), uncertain)),size = 3,
+  geom_label(data=time_improvement[!time_improvement$plot & time_improvement$header=="posterior",], aes(x=x, y=0.55, label = paste0(signif(improvement, digits=2), uncertain)),size = 3,
              # make bold
              fontface = "bold",
              color = "black",
@@ -743,6 +824,11 @@ p = ggplot() +
   theme(panel.grid.major.x = element_blank())
 plot(p)
 
+annot_ptime <- make_annot(time_improvement, dt_y = 0.55,
+                          ytrans = function(y) y/60/60,
+                          tx = c(DT = 1.00, DI = 2.60, IT = 4.20),
+                          ty = c(DT = 0.23, DI = 300,  IT = 300))
+p <- p + coord_cartesian(ylim = c(0.11, 600)) + annot_layers(annot_ptime)
 ggsave("../Figures/posterior_time_to_convergence_longerruns.pdf", p, width = 8, height = 3)
 
 

@@ -139,8 +139,11 @@ insert_sequences
         <operator id="CoalescentConstantBICEPSTreeFlex.t:infB_HA" spec="TreeStretchOperator" scaleFactor="0.01" tree="@Tree.t:infB_HA" weight="2.0"/>
         <operator id="CoalescentConstantTreeRootScaler.t:infB_HA" spec="kernel.BactrianScaleOperator" rootOnly="true" scaleFactor="0.1" tree="@Tree.t:infB_HA" upper="10.0" weight="3.0"/>
 
-        <operator id="Randomizer" spec="targetedbeast.operators.NodeRandomizer" attempts="100" tree="@Tree.t:infB_HA" weight="0.25"  edgeWeights="@consensusWeights"/>
-        <operator id="Range" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="20.0" size="0.1" edgeWeights="@consensusWeights"/>    
+        <operator id="WeightBasedNodeRandomizer" spec="targetedbeast.operators.WeightBasedNodeRandomizer" percentage="0.01" optimise="true" tree="@Tree.t:infB_HA" weight="0.5" edgeWeights="@consensusWeights"/>
+        <operator id="HeightBasedNodeRandomizer" spec="targetedbeast.operators.HeightBasedNodeRandomizer" percentage="0.01" optimise="true" tree="@Tree.t:infB_HA" weight="0.5"/>
+        <operator id="RangeByLength" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="10.0" size="0.1" edgeWeights="@consensusWeights" weightByBranchLength="true"><kernelDistribution spec="beast.base.inference.operator.kernel.KernelDistribution$Bactrian" mode="laplace"/></operator>
+        <operator id="Range" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="30.0" size="0.1" edgeWeights="@consensusWeights" sqrtWeights="true"><kernelDistribution spec="beast.base.inference.operator.kernel.KernelDistribution$Bactrian" mode="laplace"/></operator>
+        <operator id="RangeUniform" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="10.0" size="0.1" edgeWeights="@consensusWeights" uniform="true"><kernelDistribution spec="beast.base.inference.operator.kernel.KernelDistribution$Bactrian" mode="laplace"/></operator>
         <operator id="TargetedWide" spec="targetedbeast.operators.WeightedWideOperator" tree="@Tree.t:infB_HA" weight="15.0" edgeWeights="@consensusWeights"/>            
         <operator id="TargetedWilsonBalding" spec="targetedbeast.operators.TargetedWilsonBalding" tree="@Tree.t:infB_HA" weight="2.0" edgeWeights="@consensusWeights"/>   
 

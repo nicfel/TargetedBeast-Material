@@ -139,11 +139,12 @@ insert_sequences
         <operator id="CoalescentConstantNarrow.t:infB_HA" spec="Exchange" tree="@Tree.t:infB_HA" weight="15.0"/>
         <operator id="CoalescentConstantWide.t:infB_HA" spec="Exchange" isNarrow="false" tree="@Tree.t:infB_HA" weight="3.0"/>
         <operator id="CoalescentConstantWilsonBalding.t:infB_HA" spec="WilsonBalding" tree="@Tree.t:infB_HA" weight="3.0"/>
+        <operator id="CoalescentConstantTreeRootScaler.t:infB_HA" spec="kernel.BactrianScaleOperator" rootOnly="true" scaleFactor="0.1" tree="@Tree.t:infB_HA" upper="10.0" weight="3.0"/>
 
         <operator id="PopSizeScaler.t:infB_HA" spec="kernel.BactrianScaleOperator" parameter="@popSize.t:infB_HA" upper="10.0" weight="3.0"/>
 
         <operator id="ScaleAll" spec="targetedbeast.operators.IntervalScaleOperator" tree="@Tree.t:infB_HA" weight="0.25" scaleFactor="0.9" up="@popSize.t:infB_HA" down="@clockRate.c:infB_HA"/>
-        <operator id="ScaleIntervalsRandomly" spec="targetedbeast.operators.IntervalScaleOperator" tree="@Tree.t:infB_HA" weight="0.25" scaleFactor="0.9" scaleAllNodesIndependently="true"/>
+        <operator id="ScaleIntervalsRandomly" spec="targetedbeast.operators.IntervalScaleOperator" tree="@Tree.t:infB_HA" weight="0.25" scaleFactor="0.1" scaleAllNodesIndependently="true"/>
 
 
         <logger id="tracelog" spec="Logger" fileName="$(filebase).log" logEvery="insert_logEvery" model="@posterior" sanitiseHeaders="true" sort="smart">

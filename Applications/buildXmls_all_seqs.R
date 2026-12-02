@@ -18,7 +18,7 @@ fasta_dir <- "fasta/"
 xml_dir <- "xmls_long/"
 template_dir <- "Template/"
 
-template <- c('Default', 'Intervals', 'Targeted')
+template <- c('Default', 'Targeted', 'Intervals', 'Default_LogNormal', 'Targeted_LogNormal', 'Targeted_Uniform')
 
 
 percentages <- c(1000)

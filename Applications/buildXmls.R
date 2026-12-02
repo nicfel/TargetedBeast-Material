@@ -23,11 +23,11 @@ fasta_dir <- "fasta/"
 xml_dir <- "xmls/"
 template_dir <- "Template/"
 
-template <- c('Default', 'Targeted', 'Intervals')
+template <- c('Default', 'Targeted', 'Intervals', 'Default_LogNormal', 'Targeted_LogNormal')
 
 # leafs = c("infB"=1978, "h3n2"=5000, "wnv"=2664, "mpxv"=1579)
 n_samples <- round(exp(seq(log(50),log(200), length.out = 5)))
-cl = n_samples  * 10^4*5
+cl = n_samples  * 10^5*2
 ll = round(n_samples * 10^1/4)
 
 # Get list of FASTA files
@@ -40,6 +40,7 @@ fastafiles <- list.files(fasta_dir, pattern = "*.fasta", full.names = TRUE)
 # fastafiles <- fastafiles[!grepl("wnv", fastafiles)]
 
 for (fasta_file in fastafiles) {
+  print(fasta_file)
   # Read the FASTA file
   fasta <- readDNAStringSet(fasta_file)
   fname <- tools::file_path_sans_ext(basename(fasta_file))

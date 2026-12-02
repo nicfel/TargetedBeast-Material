@@ -79,7 +79,7 @@ insert_sequences
                 <prior id="PopSizePrior.t:infB_HA" name="distribution" x="@popSize.t:infB_HA">
                     <OneOnX id="OneOnX.1" name="distr"/>
                 </prior>
-                <distribution id="consensusWeights" spec="targetedbeast.edgeweights.ParsimonyWeights2" tree="@Tree.t:infB_HA" maxWeight="20">
+                <distribution id="consensusWeights" spec="targetedbeast.edgeweights.ConsensusWeights" tree="@Tree.t:infB_HA" maxWeight="10" minWeight="0.1">
 					<data spec="targetedbeast.alignment.ConsensusAlignment" data="@infB_HA"/>
 				</distribution>
 
@@ -144,21 +144,24 @@ insert_sequences
             </operator>
         </operator>
 
+
         <operator id="PopSizeScaler.t:infB_HA" spec="kernel.BactrianScaleOperator" parameter="@popSize.t:infB_HA" upper="10.0" weight="1.0"/>
 
 		<operator id="WeightBasedNodeRandomizer" spec="targetedbeast.operators.WeightBasedNodeRandomizer" percentage="0.01" optimise="true" tree="@Tree.t:infB_HA" weight="0.5" edgeWeights="@consensusWeights"/>
         <operator id="HeightBasedNodeRandomizer" spec="targetedbeast.operators.HeightBasedNodeRandomizer" percentage="0.01" optimise="true" tree="@Tree.t:infB_HA" weight="0.5"/>
 
-        <operator id="CoalescentConstantSubtreeSlide.t:infB_HA" spec="kernel.BactrianSubtreeSlide" tree="@Tree.t:infB_HA" weight="20.0"/>
-		<operator id="Range" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="30.0" size="0.1" edgeWeights="@consensusWeights"/>    
+        <operator id="RangeByLength" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="10.0" size="0.1" edgeWeights="@consensusWeights" weightByBranchLength="true"><kernelDistribution spec="beast.base.inference.operator.kernel.KernelDistribution$Bactrian" mode="laplace"/></operator>
+		<operator id="Range" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="30.0" size="0.1" edgeWeights="@consensusWeights" sqrtWeights="true"><kernelDistribution spec="beast.base.inference.operator.kernel.KernelDistribution$Bactrian" mode="laplace"/></operator>
+		<operator id="RangeUniform" spec="targetedbeast.operators.RangeSlide" tree="@Tree.t:infB_HA" weight="10.0" size="0.1" edgeWeights="@consensusWeights" uniform="true"><kernelDistribution spec="beast.base.inference.operator.kernel.KernelDistribution$Bactrian" mode="laplace"/></operator>
 
         <operator id="UnTargetedWide" spec="targetedbeast.operators.WeightedWideOperator" tree="@Tree.t:infB_HA" weight="5.0"/>            
         <operator id="TargetedWide" spec="targetedbeast.operators.WeightedWideOperator" tree="@Tree.t:infB_HA" weight="15.0" edgeWeights="@consensusWeights"/>            
-        <operator id="TargetedWilsonBalding" spec="targetedbeast.operators.TargetedWilsonBalding" tree="@Tree.t:infB_HA" weight="5" edgeWeights="@consensusWeights"/>   
-        <operator id="TargetedWilsonBalding2" spec="targetedbeast.operators.TargetedWilsonBalding" tree="@Tree.t:infB_HA" weight="1" edgeWeights="@consensusWeights" useEdgeLength="true"/>   
+        <operator id="TargetedWilsonBalding" spec="targetedbeast.operators.TargetedWilsonBalding" tree="@Tree.t:infB_HA" weight="5" excludeAncestors="false" edgeWeights="@consensusWeights"/>   
+        <operator id="TargetedWilsonBalding2" spec="targetedbeast.operators.TargetedWilsonBalding" tree="@Tree.t:infB_HA" weight="1" excludeAncestors="false" edgeWeights="@consensusWeights" useEdgeLength="true"/>   
 
         <operator id="ScaleAll" spec="targetedbeast.operators.IntervalScaleOperator" tree="@Tree.t:infB_HA" weight="0.25" scaleFactor="0.9" up="@popSize.t:infB_HA" down="@clockRate.c:infB_HA"/>
-        <operator id="ScaleIntervalsRandomly" spec="targetedbeast.operators.IntervalScaleOperator" tree="@Tree.t:infB_HA" weight="0.25" scaleFactor="0.9" scaleAllNodesIndependently="true"/>
+        <operator id="ScaleTree" spec="targetedbeast.operators.IntervalScaleOperator" tree="@Tree.t:infB_HA" weight="0.25" scaleFactor="0.9"/>
+        <operator id="ScaleIntervalsRandomly" spec="targetedbeast.operators.IntervalScaleOperator" tree="@Tree.t:infB_HA" weight="0.25" scaleFactor="0.1" scaleAllNodesIndependently="true"/>
 
         <logger id="tracelog" spec="Logger" fileName="$(filebase).log" logEvery="insert_logEvery" model="@posterior" sanitiseHeaders="true" sort="smart">
             <log idref="posterior"/>
