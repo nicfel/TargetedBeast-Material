@@ -27,7 +27,7 @@ default="#1b9e77"
 # system("\\/Applications\\/BEAST\\ 2.7.7\\/bin\\/logcombiner -burnin 10 -log out_dta/h3n2_recent_Targeted_dta_5000_rep*.log -o out_dta/Targeted.log")
 
 # read in tree
-tree = read.beast("out_dta/Targeted.tree")
+tree = read.beast("out_dta/Targeted-CCD0.tree")
 
 # make a new node and tip trait called max_loc
 tree@data$max_loc = NA
@@ -158,9 +158,9 @@ ggsave("dta_traces.pdf", p2, width = 7, height = 4)
 
 # make a combined plot next to each other where the tree takes 2/3 of the space
 # and p2 takes 1/3
-p3 = grid.arrange(p, p2, ncol=2, widths=c(3/4, 1/4))
+# p3 = grid.arrange(p, p2, ncol=2, widths=c(3/4, 1/4))
   
-ggsave("dta.pdf", p3, width = 12, height = 7)
+# ggsave("dta.pdf", p3, width = 12, height = 7)
 
 
 
